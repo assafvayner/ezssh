@@ -35,9 +35,11 @@ async fn get_ip_from_instance_id(
         return Err(CommandParseError("wrong number of instances".to_string()));
     }
     let instance = &instances[0];
-    if let Some(response_instance_id) = instance.instance_id() {
+    if let (Some(response_instance_id), Some(public_ip)) =
+        (instance.instance_id(), instance.public_ip_address())
+    {
         if response_instance_id == instance_id.as_str() {
-            return Ok(instance.public_ip_address().unwrap_or_default().to_string());
+            return Ok(public_ip.to_string());
         }
     }
     Err(CommandParseError(format!(
@@ -60,23 +62,24 @@ pub(crate) async fn command_from_asg_config(
         return Err(CommandParseError("Wrong number of groups".to_string()));
     }
     let group = &groups[0];
-    let instances = group.instances();
-    if instances.is_empty() {
-        return Err(CommandParseError("Empty Autoscaling group".to_string()));
-    }
     let mut instance_ids = Vec::new();
     for instance in group.instances() {
         if let Some(instance_id) = &instance.instance_id {
             instance_ids.push(instance_id);
         }
     }
+    if instance_ids.is_empty() {
+        return Err(CommandParseError("Empty Autoscaling group".to_string()));
+    }
     // deterministic order of instance id's
     instance_ids.sort();
-    let instance_id = instance_ids.get(config.instance_index).ok_or(CommandParseError(format!(
-        "Invalid requested instance index, there are currently {} instances in autoscaling group, valid indexes are in the range [0, {}].",
-        instance_ids.len(),
-        instance_ids.len() - 1)
-    ))?;
+    let instance_id = instance_ids.get(config.instance_index).ok_or_else(|| {
+        CommandParseError(format!(
+            "Invalid requested instance index, there are currently {} instances in autoscaling group, valid indexes are in the range [0, {}].",
+            instance_ids.len(),
+            instance_ids.len() - 1
+        ))
+    })?;
 
     let ec2_client = aws_sdk_ec2::Client::new(&aws_cfg);
     let ip = get_ip_from_instance_id(&ec2_client, instance_id).await?;
